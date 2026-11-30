@@ -47,6 +47,7 @@ final class WebSubObservabilityConstants {
 
     static final String TAG_DESTINATION_TEMPLATE = "destination.template";
     static final String TAG_DESTINATION_KIND = "destination.kind";
+    static final String TAG_DESTINATION_NAME = "destination.name";
     static final String TAG_CONSUMER_GROUP = "consumer.group";
     static final String TAG_DESTINATION_PARTITION = "destination.partition";
 
@@ -59,6 +60,10 @@ final class WebSubObservabilityConstants {
     static final String TAG_LINK_KIND = "link.kind";
     static final String TAG_LINK_TRANSITION = "link.transition";
     static final String TAG_OPERATION_TYPE = "operation.type";
+
+    static final String TAG_EVENT_ID = "event.id";
+    static final String TAG_EVENT_SIZE = "event.size";
+    static final String TAG_EVENT_CONTENT_TYPE = "event.content_type";
 
     static final String NONE = "none";
     static final String OTHER_ERROR = "_OTHER";
@@ -87,6 +92,10 @@ final class WebSubObservabilityConstants {
 
     static final String PORT_HTTP = "80";
     static final String PORT_HTTPS = "443";
+
+    // WebSub gives a notification no id; a hub that follows the CloudEvents HTTP binding sends one in this header
+    static final String HEADER_CLOUDEVENTS_ID = "ce-id";
+    static final String HEADER_CONTENT_TYPE = "content-type";
 
     private WebSubObservabilityConstants() {
     }

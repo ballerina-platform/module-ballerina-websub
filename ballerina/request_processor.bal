@@ -96,7 +96,7 @@ isolated function processEventNotification(http:Caller caller, http:Request requ
                                            string secretKey, HttpService? subscriber = ()) returns boolean|error {
     string|error payload = request.getTextPayload();
     if subscriber is HttpService {
-        observeReceived(subscriber, payload is string ? payload : ());
+        observeReceived(subscriber, request, payload is string ? payload : ());
     }
     if payload is error {
         reportDiscarded(subscriber, REASON_VALIDATION_FAILED);

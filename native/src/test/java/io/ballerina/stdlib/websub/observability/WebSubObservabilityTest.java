@@ -24,12 +24,15 @@ import org.testng.annotations.Test;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Tests the parts of the WebSub subscriber observability that do not need a hub.
  */
 public class WebSubObservabilityTest {
 
+    private static final String TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
     private static final Instant T0 = Instant.parse("2026-01-01T00:00:00Z");
 
     @Test
@@ -203,6 +206,41 @@ public class WebSubObservabilityTest {
         Assert.assertEquals(context.getTag("type").getValue(), "listener");
         Assert.assertEquals(context.getTag("destination.template").getValue(), "orders");
         Assert.assertEquals(context.getTag("handler.name").getValue(), "onEventNotification");
+    }
+
+    @Test
+    public void testSpanTags() {
+        WebSubEventObserver observer = new WebSubEventObserver(false);
+        observer.target("http://localhost:9191/hub", "orders");
+        Map<String, String> tags = WebSubTracingUtil.spanTags(observer, null,
+                Map.of("ce-id", "evt-1", "content-type", "application/json"), null);
+        Assert.assertEquals(tags.get("server.address"), "localhost");
+        Assert.assertEquals(tags.get("server.port"), "9191");
+        Assert.assertEquals(tags.get("destination.name"), "orders");
+        // A verification run is not a notification
+        Assert.assertNull(tags.get("event.id"));
+        Assert.assertNull(tags.get("event.type"));
+    }
+
+    @Test
+    public void testTraceHeadersNeedTraceparent() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("tracestate", "a=b");
+        Assert.assertTrue(WebSubTracingUtil.traceHeadersOf(headers).isEmpty());
+        Assert.assertTrue(WebSubTracingUtil.traceHeadersOf(null).isEmpty());
+    }
+
+    @Test
+    public void testTraceHeadersAreRead() {
+        Map<String, String> headers = new HashMap<>();
+        headers.put("traceparent", TRACEPARENT);
+        headers.put("tracestate", "a=b");
+        headers.put("baggage", "k=v");
+        headers.put("content-type", "application/json");
+        Map<String, String> traceHeaders = WebSubTracingUtil.traceHeadersOf(headers);
+        Assert.assertEquals(traceHeaders.size(), 3);
+        Assert.assertEquals(traceHeaders.get("traceparent"), TRACEPARENT);
+        Assert.assertEquals(traceHeaders.get("baggage"), "k=v");
     }
 
     @Test

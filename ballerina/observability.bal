@@ -14,6 +14,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ballerina/http;
 import ballerina/jballerina.java;
 
 // `event.outcome_reason` values
@@ -29,7 +30,7 @@ isolated function observeTarget(HttpService subscriber, string hub, string topic
     'class: "io.ballerina.stdlib.websub.NativeSubscriptionObserver"
 } external;
 
-isolated function observeReceived(HttpService subscriber, string? payload) = @java:Method {
+isolated function observeReceived(HttpService subscriber, http:Request request, string? payload) = @java:Method {
     'class: "io.ballerina.stdlib.websub.NativeSubscriptionObserver"
 } external;
 

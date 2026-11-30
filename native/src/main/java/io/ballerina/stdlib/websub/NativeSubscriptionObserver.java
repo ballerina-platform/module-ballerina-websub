@@ -55,10 +55,10 @@ public final class NativeSubscriptionObserver {
         }
     }
 
-    public static void observeReceived(BObject httpService, Object payload) {
+    public static void observeReceived(BObject httpService, BObject request, Object payload) {
         WebSubEventObserver observer = observerOf(httpService);
         if (observer != null) {
-            long size = payload instanceof BString text ? WebSubTracingUtil.eventSize(text) : 0;
+            long size = payload instanceof BString text ? WebSubTracingUtil.eventSize(request, text) : 0;
             observer.received(size);
         }
     }

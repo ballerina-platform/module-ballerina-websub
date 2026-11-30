@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add event-integration metrics for received notifications and subscription leases
+- Make the subscriber handler span a child of the content distribution request span
 
 ### Changed
 - Move to Ballerina Swan Lake Update 14 (2201.14.2)

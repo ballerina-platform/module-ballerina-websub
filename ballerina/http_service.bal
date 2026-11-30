@@ -58,7 +58,7 @@ isolated service class HttpService {
                 dispatched = result;
             }
         } else {
-            observeReceived(self, ());
+            observeReceived(self, request, ());
             observeDiscarded(self, REASON_NO_HANDLER_MATCHED);
             response.statusCode = http:STATUS_NOT_IMPLEMENTED;
         }
