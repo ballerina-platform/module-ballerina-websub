@@ -47,17 +47,25 @@ isolated service class HttpService {
     isolated resource function post .(http:Caller caller, http:Request request) returns Error? {
         http:Response response = new;
         response.statusCode = http:STATUS_ACCEPTED;
+        boolean dispatched = false;
         if self.isEventNotificationAvailable {
             string? configuredSecret = self.secretKey;
             string secretKey = configuredSecret is () ? "" : configuredSecret;
-            error? result = processEventNotification(caller, request, response, self.adaptor, secretKey);
+            boolean|error result = processEventNotification(caller, request, response, self.adaptor, secretKey, self);
             if result is error {
                 response.statusCode = http:STATUS_INTERNAL_SERVER_ERROR;
+            } else {
+                dispatched = result;
             }
         } else {
+            observeReceived(self, ());
+            observeDiscarded(self, REASON_NO_HANDLER_MATCHED);
             response.statusCode = http:STATUS_NOT_IMPLEMENTED;
         }
-        check respondToRequest(caller, response);
+        Error? responded = respondToRequest(caller, response);
+        // a response that was not sent counts as released
+        observeSettled(self, responded is Error ? 0 : response.statusCode, dispatched);
+        return responded;
     }
 
     isolated resource function get .(http:Caller caller, http:Request request) returns Error? {
@@ -73,6 +81,7 @@ isolated service class HttpService {
                 }
             }
             MODE_DENIED => {
+                subscriptionDenied(self);
                 if self.isSubscriptionValidationDeniedAvailable {
                     processSubscriptionDenial(caller, response, params, self.adaptor);
                 } else {
@@ -97,6 +106,14 @@ isolated service class HttpService {
             }
         }
         check respondToRequest(caller, response);
+        // the hub considers the intent verified once it receives the challenge
+        if response.statusCode == http:STATUS_OK && params?.hubChallenge is string {
+            if params?.hubMode == MODE_SUBSCRIBE {
+                subscriptionVerified(self, params?.hubLeaseSeconds);
+            } else if params?.hubMode == MODE_UNSUBSCRIBE {
+                unsubscriptionVerified(self);
+            }
+        }
     }
 
     isolated function processVerification(RequestQueryParams params, http:Caller caller, http:Response response) {
@@ -120,7 +137,7 @@ isolated service class HttpService {
     public isolated function initiateSubscription() returns error? {
         SubscriberServiceConfiguration? config = self.retrieveSubscriberConfig();
         if config is SubscriberServiceConfiguration {
-            check subscribe(config, self.callback);
+            check subscribe(config, self.callback, self);
         }
     }
 
@@ -137,7 +154,7 @@ isolated service class HttpService {
                 return;
             }
             log:printInfo("Unsubscribing from the hub...");
-            check unsubscribe(config, self.callback);
+            check unsubscribe(config, self.callback, self);
         }
     }
 
@@ -152,7 +169,20 @@ isolated service class HttpService {
     } external;
 }
 
-isolated function subscribe(SubscriberServiceConfiguration config, string callback) returns error? {
+isolated function subscribe(SubscriberServiceConfiguration config, string callback,
+                            HttpService? subscriber = ()) returns error? {
+    int startedAt = nanoTime();
+    boolean|error sent = sendSubscriptionRequest(config, callback, subscriber);
+    if subscriber is HttpService && (sent is error || sent) {
+        observeSubscriptionRequest(subscriber, OPERATION_SUBSCRIBE, startedAt, sent is error ? sent : ());
+    }
+    if sent is error {
+        return sent;
+    }
+}
+
+isolated function sendSubscriptionRequest(SubscriberServiceConfiguration config, string callback,
+                                          HttpService? subscriber) returns boolean|error {
     string hub;
     string topic;
     [string, string]? resourceDetails = check retrieveResourceDetails(config);
@@ -160,7 +190,10 @@ isolated function subscribe(SubscriberServiceConfiguration config, string callba
         [hub, topic] = resourceDetails;
     } else {
         log:printWarn("Subscription not initiated as subscriber target-URL is not provided");
-        return;
+        return false;
+    }
+    if subscriber is HttpService {
+        observeTarget(subscriber, hub, topic);
     }
     SubscriptionClient subscriberClientEp = check getSubscriberClient(hub, config?.httpConfig);
     SubscriptionChangeRequest request = retrieveSubscriptionRequest(topic, config, callback);
@@ -168,9 +201,23 @@ isolated function subscribe(SubscriberServiceConfiguration config, string callba
     string subscriptionSuccessMsg = string `Subscription Request successfully sent to Hub[${response.hub}], 
                     for Topic[${response.topic}], with Callback [${callback}]`;
     log:printDebug(subscriptionSuccessMsg);
+    return true;
 }
 
-isolated function unsubscribe(SubscriberServiceConfiguration config, string callback) returns error? {
+isolated function unsubscribe(SubscriberServiceConfiguration config, string callback,
+                              HttpService? subscriber = ()) returns error? {
+    int startedAt = nanoTime();
+    boolean|error sent = sendUnsubscriptionRequest(config, callback, subscriber);
+    if subscriber is HttpService && (sent is error || sent) {
+        observeSubscriptionRequest(subscriber, OPERATION_UNSUBSCRIBE, startedAt, sent is error ? sent : ());
+    }
+    if sent is error {
+        return sent;
+    }
+}
+
+isolated function sendUnsubscriptionRequest(SubscriberServiceConfiguration config, string callback,
+                                            HttpService? subscriber) returns boolean|error {
     string hub;
     string topic;
     [string, string]? resourceDetails = check retrieveResourceDetails(config);
@@ -178,7 +225,10 @@ isolated function unsubscribe(SubscriberServiceConfiguration config, string call
         [hub, topic] = resourceDetails;
     } else {
         log:printWarn("Unsubscription not initiated as subscriber target-URL is not provided");
-        return;
+        return false;
+    }
+    if subscriber is HttpService {
+        observeTarget(subscriber, hub, topic);
     }
 
     SubscriptionClient subscriberClientEp = check getSubscriberClient(hub, config?.httpConfig);
@@ -187,6 +237,7 @@ isolated function unsubscribe(SubscriberServiceConfiguration config, string call
     string subscriptionSuccessMsg = string `Unubscription Request successfully sent to Hub[${response.hub}], 
                     for Topic[${response.topic}], with Callback [${callback}]`;
     log:printDebug(subscriptionSuccessMsg);
+    return true;
 }
 
 isolated function retrieveResourceDetails(SubscriberServiceConfiguration serviceConfig) returns [string, string]|error? {
