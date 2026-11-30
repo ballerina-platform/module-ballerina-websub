@@ -1,13 +1,13 @@
 [package]
 org = "ballerina"
 name = "websub"
-version = "2.16.1"
+version = "2.17.0"
 authors = ["Ballerina"]
 keywords = ["websub", "subscriber", "service", "listener", "Type/Connector", "Type/Trigger", "Area/Network & Protocols", "Name/WebSub"]
 repository = "https://github.com/ballerina-platform/module-ballerina-websub"
 icon = "icon.png"
 license = ["Apache-2.0"]
-distribution = "2201.14.0"
+distribution = "2201.14.2"
 include = ["metadata/**"]
 
 [platform.java25]
@@ -16,5 +16,5 @@ graalvmCompatible = true
 [[platform.java25.dependency]]
 groupId = "io.ballerina.stdlib"
 artifactId = "websub-native"
-version = "2.16.1"
-path = "../native/build/libs/websub-native-2.16.1.jar"
+version = "2.17.0"
+path = "../native/build/libs/websub-native-2.17.0-SNAPSHOT.jar"
