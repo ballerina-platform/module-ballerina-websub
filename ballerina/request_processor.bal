@@ -91,15 +91,59 @@ isolated function processHubError(http:Caller caller, http:Response response,
     }    
 }
 
-isolated function processEventNotification(http:Caller caller, http:Request request, 
+isolated function processEventNotification(http:Caller caller, http:Request request,
                                            http:Response response, HttpToWebsubAdaptor adaptor,
-                                           string secretKey) returns error? {
-    string payload = check request.getTextPayload();
-    boolean isVerifiedContent = check verifyContent(request, secretKey, payload);
+                                           string secretKey, HttpService? subscriber = ()) returns boolean|error {
+    string|error payload = request.getTextPayload();
+    if subscriber is HttpService {
+        observeReceived(subscriber, request, payload is string ? payload : ());
+    }
+    if payload is error {
+        reportDiscarded(subscriber, REASON_VALIDATION_FAILED);
+        return payload;
+    }
+    boolean|error isVerifiedContent = verifyContent(request, secretKey, payload);
+    if isVerifiedContent is error || !isVerifiedContent {
+        reportDiscarded(subscriber, REASON_SIGNATURE_INVALID);
+    }
+    if isVerifiedContent is error {
+        return isVerifiedContent;
+    }
     if !isVerifiedContent {
-        return;
+        return false;
     }
 
+    ContentDistributionMessage|error? message = retrieveContentDistributionMessage(request);
+    if message is error || message is () {
+        reportDiscarded(subscriber, REASON_VALIDATION_FAILED);
+    }
+    if message is error {
+        return message;
+    }
+    if message is () {
+        response.statusCode = http:STATUS_BAD_REQUEST;
+        return false;
+    }
+    Acknowledgement|error? result = adaptor.callOnEventNotificationMethod(message, request);
+    if result is Acknowledgement {
+        updateResponseBody(response, result["body"], result["headers"]);
+    } else if result is SubscriptionDeletedError {
+        response.statusCode = http:STATUS_GONE;
+        var errorDetails = result.detail();
+        updateResponseBody(response, errorDetails["body"], errorDetails["headers"], result.message());
+    } else {
+        updateResponseBody(response, ACKNOWLEDGEMENT["body"], ACKNOWLEDGEMENT["headers"]);
+    }
+    return true;
+}
+
+isolated function reportDiscarded(HttpService? subscriber, string reason) {
+    if subscriber is HttpService {
+        observeDiscarded(subscriber, reason);
+    }
+}
+
+isolated function retrieveContentDistributionMessage(http:Request request) returns ContentDistributionMessage|error? {
     string contentTypeValue = request.getContentType();
     http:HeaderValue[] values = check http:parseHeader(contentTypeValue);                                          
     string contentType = values[0].value;
@@ -152,20 +196,5 @@ isolated function processEventNotification(http:Caller caller, http:Request requ
         }
     }
 
-    if message is () {
-        response.statusCode = http:STATUS_BAD_REQUEST;
-        return;
-    } else {
-        Acknowledgement|error? result = adaptor.callOnEventNotificationMethod(message, request);
-        if result is Acknowledgement {
-            updateResponseBody(response, result["body"], result["headers"]);
-        } else if result is SubscriptionDeletedError {
-            response.statusCode = http:STATUS_GONE;
-            var errorDetails = result.detail();
-            updateResponseBody(response, errorDetails["body"], errorDetails["headers"], result.message());
-        } else {
-            updateResponseBody(response, ACKNOWLEDGEMENT["body"], ACKNOWLEDGEMENT["headers"]); 
-        }
-        return;
-    }
+    return message;
 }

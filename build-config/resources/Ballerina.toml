@@ -7,7 +7,7 @@ keywords = ["websub", "subscriber", "service", "listener", "Type/Connector", "Ty
 repository = "https://github.com/ballerina-platform/module-ballerina-websub"
 icon = "icon.png"
 license = ["Apache-2.0"]
-distribution = "2201.14.0"
+distribution = "2201.14.2"
 include = ["metadata/**"]
 
 [platform.java25]

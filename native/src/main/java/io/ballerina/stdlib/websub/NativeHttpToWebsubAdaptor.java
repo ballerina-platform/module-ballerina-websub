@@ -34,6 +34,8 @@ import io.ballerina.runtime.api.values.BError;
 import io.ballerina.runtime.api.values.BMap;
 import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
+import io.ballerina.stdlib.websub.observability.WebSubEventObserver;
+import io.ballerina.stdlib.websub.observability.WebSubTracingUtil;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -119,8 +121,7 @@ public final class NativeHttpToWebsubAdaptor {
         if (isReadOnly) {
             message.freezeDirect();
         }
-        return invokeRemoteFunction(env, serviceObj, message,
-                "callOnEventNotificationMethod", ON_EVENT_NOTIFICATION);
+        return dispatch(env, serviceObj, message, bHttpRequest, ON_EVENT_NOTIFICATION);
     }
 
     private static boolean isReadOnlyParam(BObject serviceObj, String remoteMethod) {
@@ -147,19 +148,31 @@ public final class NativeHttpToWebsubAdaptor {
 
     private static Object invokeRemoteFunction(Environment env, BObject bSubscriberService, Object message,
                                                String parentFunctionName, String remoteFunctionName) {
-        return env.yieldAndRun(() -> {
-            CompletableFuture<Object> balFuture = new CompletableFuture<>();
-            Module module = ModuleUtils.getModule();
-            Object[] args = new Object[]{message};
-            ObjectType serviceType = (ObjectType) TypeUtils.getReferredType(TypeUtils.getType(bSubscriberService));
-            try {
-                Object result = env.getRuntime().callMethod(bSubscriberService, remoteFunctionName, null, args);
-                ModuleUtils.notifySuccess(balFuture, result);
-                return ModuleUtils.getResult(balFuture);
-            } catch (BError bError) {
-                return ModuleUtils.notifyFailure(bError, module);
-            }
-        });
+        return dispatch(env, bSubscriberService, message, null, remoteFunctionName);
+    }
 
+    @SuppressWarnings("unchecked")
+    private static Object dispatch(Environment env, BObject bSubscriberService, Object message,
+                                   BObject bHttpRequest, String remoteFunctionName) {
+        WebSubEventObserver observer = NativeSubscriptionObserver.observerOf(bSubscriberService);
+        WebSubTracingUtil.HandlerScope scope = observer == null ? null
+                : WebSubTracingUtil.startHandler(env, observer, remoteFunctionName,
+                        message instanceof BMap<?, ?> map ? (BMap<BString, Object>) map : null, bHttpRequest);
+        try {
+            return env.yieldAndRun(() -> {
+                CompletableFuture<Object> balFuture = new CompletableFuture<>();
+                Module module = ModuleUtils.getModule();
+                Object[] args = new Object[]{message};
+                try {
+                    Object result = env.getRuntime().callMethod(bSubscriberService, remoteFunctionName, null, args);
+                    ModuleUtils.notifySuccess(balFuture, result);
+                    return ModuleUtils.getResult(balFuture);
+                } catch (BError bError) {
+                    return ModuleUtils.notifyFailure(bError, module);
+                }
+            });
+        } finally {
+            WebSubTracingUtil.endHandler(env, scope);
+        }
     }
 }
