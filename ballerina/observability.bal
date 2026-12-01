@@ -59,6 +59,10 @@ isolated function unsubscriptionVerified(HttpService subscriber) = @java:Method 
     'class: "io.ballerina.stdlib.websub.NativeSubscriptionObserver"
 } external;
 
+isolated function isObservabilityEnabled() returns boolean = @java:Method {
+    'class: "io.ballerina.runtime.observability.ObserveUtils"
+} external;
+
 isolated function nanoTime() returns int = @java:Method {
     'class: "java.lang.System"
 } external;

@@ -22,8 +22,8 @@ import io.ballerina.runtime.api.utils.TypeUtils;
 import io.ballerina.runtime.api.values.BError;
 import io.ballerina.runtime.observability.ObserveUtils;
 import io.ballerina.runtime.observability.ObserverContext;
-import io.ballerina.runtime.observability.metrics.PolledGauge;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Locale;
@@ -38,22 +38,40 @@ public final class WebSubEventObserver {
 
     private enum LinkState { NONE, ACTIVE, EXPIRED, CLOSED }
 
-    private final boolean enabled;
+    private record Target(String serverAddress, String serverPort, String destination) {
+    }
 
-    private volatile String serverAddress = NONE;
-    private volatile String serverPort = NONE;
-    private volatile String destination = NONE;
+    interface ExpiryScheduler {
+        ScheduledFuture<?> schedule(Runnable task, long delayMillis);
+    }
+
+    // Longer leases never lapse in practice, and the cap keeps the deadline arithmetic in range
+    static final long MAX_LEASE_SECONDS = Duration.ofDays(36_500).getSeconds();
+
+    private final boolean enabled;
+    private final Clock clock;
+    private final ExpiryScheduler scheduler;
+
+    private volatile Target target = new Target(NONE, NONE, NONE);
 
     private LinkState linkState = LinkState.NONE;
     // null when the hub granted no lease
     private volatile Instant expiresAt;
     // the tags event_links_active was incremented with, so the same series is decremented
     private WebSubEventObserverContext linkContext;
-    private PolledGauge expiryGauge;
+    private LinkExpiryGauges.Owner expiryGauge;
     private ScheduledFuture<?> expiryCheck;
+    // identifies the current expiry check, so a replaced check that still runs does nothing
+    private long expiryCheckId;
 
     WebSubEventObserver(boolean enabled) {
+        this(enabled, Clock.systemUTC(), LeaseScheduler::schedule);
+    }
+
+    WebSubEventObserver(boolean enabled, Clock clock, ExpiryScheduler scheduler) {
         this.enabled = enabled;
+        this.clock = clock;
+        this.scheduler = scheduler;
     }
 
     public static WebSubEventObserver create() {
@@ -61,27 +79,25 @@ public final class WebSubEventObserver {
     }
 
     String getServerAddress() {
-        return serverAddress;
+        return target.serverAddress();
     }
 
     String getServerPort() {
-        return serverPort;
+        return target.serverPort();
     }
 
     String getDestination() {
-        return destination;
+        return target.destination();
     }
 
     public void target(String hubUrl, String topic) {
         String[] server = parseHub(hubUrl);
-        String template = destinationTemplate(topic);
+        Target next = new Target(server[0], server[1], destinationTemplate(topic));
         synchronized (this) {
-            if (server[0].equals(serverAddress) && server[1].equals(serverPort) && template.equals(destination)) {
+            if (next.equals(target)) {
                 return;
             }
-            serverAddress = server[0];
-            serverPort = server[1];
-            destination = template;
+            target = next;
             if (enabled && linkState == LinkState.ACTIVE) {
                 WebSubMetricsUtil.reportLinksActive(linkContext, -1);
                 linkContext = context();
@@ -140,7 +156,7 @@ public final class WebSubEventObserver {
         if (!enabled) {
             return;
         }
-        boolean cameUp = verify(Instant.now(), leaseSeconds);
+        boolean cameUp = verify(clock.instant(), leaseSeconds);
         if (linkState != LinkState.ACTIVE) {
             return;
         }
@@ -149,13 +165,7 @@ public final class WebSubEventObserver {
             WebSubMetricsUtil.reportLinksActive(linkContext, 1);
         }
         registerExpiryGauge();
-        LeaseScheduler.cancel(expiryCheck);
-        expiryCheck = null;
-        Instant deadline = expiresAt;
-        if (deadline != null) {
-            expiryCheck = LeaseScheduler.schedule(this::expireIfLapsed,
-                    Duration.between(Instant.now(), deadline).toMillis() + 1);
-        }
+        scheduleExpiryCheck();
     }
 
     // Returns whether the subscription came up with this verification. A verification of an active subscription,
@@ -164,16 +174,42 @@ public final class WebSubEventObserver {
         if (linkState == LinkState.CLOSED) {
             return false;
         }
+        Instant deadline = leaseSeconds != null && leaseSeconds > 0
+                ? now.plusSeconds(Math.min(leaseSeconds, MAX_LEASE_SECONDS)) : null;
         boolean cameUp = linkState != LinkState.ACTIVE;
         linkState = LinkState.ACTIVE;
-        expiresAt = leaseSeconds != null && leaseSeconds > 0 ? now.plusSeconds(leaseSeconds) : null;
+        expiresAt = deadline;
         return cameUp;
     }
 
-    private synchronized void expireIfLapsed() {
-        if (expireIfLapsed(Instant.now())) {
+    private void scheduleExpiryCheck() {
+        cancelExpiryCheck();
+        Instant deadline = expiresAt;
+        if (linkState != LinkState.ACTIVE || deadline == null) {
+            return;
+        }
+        long checkId = expiryCheckId;
+        expiryCheck = scheduler.schedule(() -> checkExpiry(checkId),
+                Duration.between(clock.instant(), deadline).toMillis() + 1);
+    }
+
+    private void cancelExpiryCheck() {
+        LeaseScheduler.cancel(expiryCheck);
+        expiryCheck = null;
+        expiryCheckId++;
+    }
+
+    private synchronized void checkExpiry(long checkId) {
+        if (checkId != expiryCheckId) {
+            return;
+        }
+        if (expireIfLapsed(clock.instant())) {
+            expiryCheck = null;
             WebSubMetricsUtil.reportLinksActive(linkContext, -1);
             WebSubMetricsUtil.reportLinkTransition(context(), WebSubObservabilityConstants.TRANSITION_EXPIRED, NONE);
+        } else {
+            // The timer can run before the wall clock reaches the deadline, for example after a clock change
+            scheduleExpiryCheck();
         }
     }
 
@@ -206,8 +242,7 @@ public final class WebSubEventObserver {
         if (linkState == LinkState.ACTIVE) {
             WebSubMetricsUtil.reportLinksActive(linkContext, -1);
         }
-        LeaseScheduler.cancel(expiryCheck);
-        expiryCheck = null;
+        cancelExpiryCheck();
         WebSubMetricsUtil.unregister(expiryGauge);
         expiryGauge = null;
         expiresAt = null;
@@ -218,7 +253,7 @@ public final class WebSubEventObserver {
     }
 
     double expirySeconds() {
-        return expirySeconds(Instant.now());
+        return expirySeconds(clock.instant());
     }
 
     // Negative once the lease has run out, NaN when the hub granted none
@@ -230,7 +265,7 @@ public final class WebSubEventObserver {
     private void registerExpiryGauge() {
         WebSubMetricsUtil.unregister(expiryGauge);
         expiryGauge = expiresAt == null ? null
-                : WebSubMetricsUtil.registerLinkExpiry(context(), this, WebSubEventObserver::expirySeconds);
+                : WebSubMetricsUtil.registerLinkExpiry(context(), this::expirySeconds);
     }
 
     // The runtime reads these tags when it records the handler run
@@ -241,7 +276,7 @@ public final class WebSubEventObserver {
         context.addTag(WebSubObservabilityConstants.TAG_MODULE, WebSubObservabilityConstants.MODULE_WEBSUB);
         context.addTag(WebSubObservabilityConstants.TAG_PROTOCOL, WebSubObservabilityConstants.PROTOCOL_HTTP_WEBHOOK);
         context.addTag(WebSubObservabilityConstants.TAG_TYPE, WebSubObservabilityConstants.TYPE_LISTENER);
-        context.addTag(WebSubObservabilityConstants.TAG_DESTINATION_TEMPLATE, destination);
+        context.addTag(WebSubObservabilityConstants.TAG_DESTINATION_TEMPLATE, target.destination());
         context.addTag(WebSubObservabilityConstants.TAG_HANDLER_NAME, handlerName);
         String instanceUrl = WebSubMetricsUtil.getInstanceUrl();
         if (instanceUrl != null) {
@@ -250,7 +285,8 @@ public final class WebSubEventObserver {
     }
 
     private WebSubEventObserverContext context() {
-        return new WebSubEventObserverContext(serverAddress, serverPort, destination);
+        Target current = target;
+        return new WebSubEventObserverContext(current.serverAddress(), current.serverPort(), current.destination());
     }
 
     static String errorType(Object error) {

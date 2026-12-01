@@ -22,8 +22,11 @@ import io.ballerina.runtime.api.values.BObject;
 import io.ballerina.runtime.api.values.BString;
 import io.ballerina.stdlib.websub.observability.WebSubEventObserver;
 import io.ballerina.stdlib.websub.observability.WebSubTracingUtil;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Objects;
+import java.util.function.Consumer;
 
 import static io.ballerina.stdlib.websub.Constants.SERVICE_REGISTRY;
 
@@ -32,6 +35,7 @@ import static io.ballerina.stdlib.websub.Constants.SERVICE_REGISTRY;
  */
 public final class NativeSubscriptionObserver {
 
+    private static final Logger log = LoggerFactory.getLogger(NativeSubscriptionObserver.class);
     private static final String NATIVE_DATA_KEY = "WEBSUB_EVENT_OBSERVER";
 
     private NativeSubscriptionObserver() {
@@ -49,68 +53,43 @@ public final class NativeSubscriptionObserver {
     }
 
     public static void observeTarget(BObject httpService, BString hub, BString topic) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.target(value(hub), value(topic));
-        }
+        observe(httpService, observer -> observer.target(value(hub), value(topic)));
     }
 
     public static void observeReceived(BObject httpService, BObject request, Object payload) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
+        observe(httpService, observer -> {
             long size = payload instanceof BString text ? WebSubTracingUtil.eventSize(request, text) : 0;
             observer.received(size);
-        }
+        });
     }
 
     public static void observeDiscarded(BObject httpService, BString reason) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.discarded(value(reason));
-        }
+        observe(httpService, observer -> observer.discarded(value(reason)));
     }
 
     public static void observeSettled(BObject httpService, long statusCode, boolean dispatched) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.settled((int) statusCode, dispatched);
-        }
+        observe(httpService, observer -> observer.settled((int) statusCode, dispatched));
     }
 
     public static void observeSubscriptionRequest(BObject httpService, BString operation, long startNanos,
                                                   Object error) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.subscriptionRequest(value(operation), startNanos, error);
-        }
+        observe(httpService, observer -> observer.subscriptionRequest(value(operation), startNanos, error));
     }
 
     public static void subscriptionVerified(BObject httpService, Object leaseSeconds) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.verified(parseLeaseSeconds(leaseSeconds));
-        }
+        observe(httpService, observer -> observer.verified(parseLeaseSeconds(leaseSeconds)));
     }
 
     public static void subscriptionDenied(BObject httpService) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.ended();
-        }
+        observe(httpService, WebSubEventObserver::ended);
     }
 
     public static void unsubscriptionVerified(BObject httpService) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.ended();
-        }
+        observe(httpService, WebSubEventObserver::ended);
     }
 
     static void closed(BObject httpService) {
-        WebSubEventObserver observer = observerOf(httpService);
-        if (observer != null) {
-            observer.closed();
-        }
+        observe(httpService, WebSubEventObserver::closed);
     }
 
     public static void stopSubscriptions(BObject websubListener) {
@@ -120,6 +99,18 @@ public final class NativeSubscriptionObserver {
         }
         for (BObject httpService : ((ServiceRegistry) serviceRegistry).getAttachedServices()) {
             closed(httpService);
+        }
+    }
+
+    // Observability never reaches the subscriber's request handling
+    private static void observe(BObject httpService, Consumer<WebSubEventObserver> action) {
+        try {
+            WebSubEventObserver observer = observerOf(httpService);
+            if (observer != null) {
+                action.accept(observer);
+            }
+        } catch (Throwable t) {
+            log.debug("Failed to observe a WebSub subscriber", t);
         }
     }
 

@@ -58,7 +58,13 @@ isolated service class HttpService {
                 dispatched = result;
             }
         } else {
-            observeReceived(self, request, ());
+            // the notification is read only to measure it
+            string? payload = ();
+            if isObservabilityEnabled() {
+                string|error text = request.getTextPayload();
+                payload = text is string ? text : ();
+            }
+            observeReceived(self, request, payload);
             observeDiscarded(self, REASON_NO_HANDLER_MATCHED);
             response.statusCode = http:STATUS_NOT_IMPLEMENTED;
         }

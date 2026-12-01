@@ -22,14 +22,13 @@ import io.ballerina.runtime.observability.ObserveUtils;
 import io.ballerina.runtime.observability.metrics.DefaultMetricRegistry;
 import io.ballerina.runtime.observability.metrics.Gauge;
 import io.ballerina.runtime.observability.metrics.MetricId;
-import io.ballerina.runtime.observability.metrics.PolledGauge;
 import io.ballerina.runtime.observability.metrics.StatisticConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetAddress;
 import java.time.Duration;
-import java.util.function.ToDoubleFunction;
+import java.util.function.DoubleSupplier;
 
 import static io.ballerina.stdlib.websub.observability.WebSubObservabilityConstants.NONE;
 
@@ -47,6 +46,7 @@ final class WebSubMetricsUtil {
             .build();
     // A gauge built with no statistic config is emitted as one series; the default config emits twelve
     private static final StatisticConfig[] NO_STATISTICS = new StatisticConfig[0];
+    private static final LinkExpiryGauges LINK_EXPIRY_GAUGES = new LinkExpiryGauges(DefaultMetricRegistry::getInstance);
 
     private static volatile String instanceUrl;
     private static volatile boolean instanceUrlResolved;
@@ -166,29 +166,28 @@ final class WebSubMetricsUtil {
         }
     }
 
-    static <T> PolledGauge registerLinkExpiry(WebSubEventObserverContext observerContext, T source,
-                                              ToDoubleFunction<T> value) {
+    static LinkExpiryGauges.Owner registerLinkExpiry(WebSubEventObserverContext observerContext,
+                                                     DoubleSupplier expirySeconds) {
         if (!ObserveUtils.isMetricsEnabled()) {
             return null;
         }
         try {
             observerContext.addTag(WebSubObservabilityConstants.TAG_LINK_KIND,
                     WebSubObservabilityConstants.LINK_SUBSCRIPTION);
-            return DefaultMetricRegistry.getInstance().polledGauge(new MetricId(
-                    WebSubObservabilityConstants.METRIC_LINK_EXPIRY[0],
-                    WebSubObservabilityConstants.METRIC_LINK_EXPIRY[1], observerContext.getAllTags()), source, value);
+            return LINK_EXPIRY_GAUGES.register(new MetricId(WebSubObservabilityConstants.METRIC_LINK_EXPIRY[0],
+                    WebSubObservabilityConstants.METRIC_LINK_EXPIRY[1], observerContext.getAllTags()), expirySeconds);
         } catch (Throwable t) {
             log.debug("Failed to register the link expiry metric", t);
             return null;
         }
     }
 
-    static void unregister(PolledGauge gauge) {
-        if (gauge == null) {
+    static void unregister(LinkExpiryGauges.Owner owner) {
+        if (owner == null) {
             return;
         }
         try {
-            DefaultMetricRegistry.getInstance().unregister(gauge);
+            LINK_EXPIRY_GAUGES.unregister(owner);
         } catch (Throwable t) {
             log.debug("Failed to unregister the link expiry metric", t);
         }

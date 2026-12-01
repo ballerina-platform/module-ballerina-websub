@@ -19,13 +19,24 @@
 package io.ballerina.stdlib.websub.observability;
 
 import io.ballerina.runtime.observability.ObserverContext;
+import io.ballerina.runtime.observability.metrics.MetricId;
+import io.ballerina.runtime.observability.metrics.MetricRegistry;
+import io.ballerina.runtime.observability.metrics.Tag;
+import io.ballerina.runtime.observability.metrics.noop.NoOpMetricProvider;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
 import java.io.IOException;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ScheduledFuture;
 
 /**
  * Tests the parts of the WebSub subscriber observability that do not need a hub.
@@ -159,6 +170,97 @@ public class WebSubObservabilityTest {
     }
 
     @Test
+    public void testOversizedLeaseIsCapped() {
+        WebSubEventObserver observer = new WebSubEventObserver(true);
+        Assert.assertTrue(observer.verify(T0, Long.MAX_VALUE));
+        Assert.assertTrue(observer.isLinkActive());
+        Assert.assertEquals(observer.expirySeconds(T0), (double) WebSubEventObserver.MAX_LEASE_SECONDS);
+    }
+
+    @Test
+    public void testOversizedLeaseIsScheduled() {
+        TestClock clock = new TestClock(T0);
+        RecordingScheduler scheduler = new RecordingScheduler();
+        WebSubEventObserver observer = new WebSubEventObserver(true, clock, scheduler);
+        observer.verified(Long.MAX_VALUE);
+        Assert.assertTrue(observer.isLinkActive());
+        Assert.assertEquals(scheduler.delays.get(0).longValue(), WebSubEventObserver.MAX_LEASE_SECONDS * 1000 + 1);
+    }
+
+    @Test
+    public void testEarlyExpiryCheckChecksAgain() {
+        TestClock clock = new TestClock(T0);
+        RecordingScheduler scheduler = new RecordingScheduler();
+        WebSubEventObserver observer = new WebSubEventObserver(true, clock, scheduler);
+        observer.verified(60L);
+        Assert.assertEquals(scheduler.delays.get(0).longValue(), 60_001L);
+        // The timer runs while the wall clock, set back, is still before the deadline
+        clock.now = T0.plusSeconds(30);
+        scheduler.tasks.get(0).run();
+        Assert.assertTrue(observer.isLinkActive());
+        Assert.assertEquals(scheduler.tasks.size(), 2);
+        Assert.assertEquals(scheduler.delays.get(1).longValue(), 30_001L);
+        clock.now = T0.plusSeconds(60);
+        scheduler.tasks.get(1).run();
+        Assert.assertFalse(observer.isLinkActive());
+        Assert.assertEquals(scheduler.tasks.size(), 2);
+    }
+
+    @Test
+    public void testReplacedExpiryCheckDoesNothing() {
+        TestClock clock = new TestClock(T0);
+        RecordingScheduler scheduler = new RecordingScheduler();
+        WebSubEventObserver observer = new WebSubEventObserver(true, clock, scheduler);
+        observer.verified(60L);
+        clock.now = T0.plusSeconds(30);
+        observer.verified(60L);
+        Assert.assertEquals(scheduler.tasks.size(), 2);
+        // The first check still runs at its time, after the renewal replaced it
+        clock.now = T0.plusSeconds(60);
+        scheduler.tasks.get(0).run();
+        Assert.assertTrue(observer.isLinkActive());
+        Assert.assertEquals(scheduler.tasks.size(), 2);
+        clock.now = T0.plusSeconds(90);
+        scheduler.tasks.get(1).run();
+        Assert.assertFalse(observer.isLinkActive());
+    }
+
+    @Test
+    public void testExpiryCheckAfterCloseDoesNothing() {
+        TestClock clock = new TestClock(T0);
+        RecordingScheduler scheduler = new RecordingScheduler();
+        WebSubEventObserver observer = new WebSubEventObserver(true, clock, scheduler);
+        observer.verified(60L);
+        observer.closed();
+        clock.now = T0.plusSeconds(30);
+        scheduler.tasks.get(0).run();
+        Assert.assertFalse(observer.isLinkActive());
+        Assert.assertEquals(scheduler.tasks.size(), 1);
+    }
+
+    @Test
+    public void testSubscribersShareTheExpirySeries() {
+        MetricRegistry registry = new MetricRegistry(new NoOpMetricProvider());
+        LinkExpiryGauges gauges = new LinkExpiryGauges(() -> registry);
+        MetricId id = new MetricId("event_link_expiry_seconds", "", Set.of(Tag.of("link.kind", "subscription")));
+        LinkExpiryGauges.Owner first = gauges.register(id, () -> 30.0);
+        LinkExpiryGauges.Owner second = gauges.register(id, () -> 10.0);
+        Assert.assertEquals(registry.getAllMetrics().length, 1);
+        Assert.assertEquals(first.seriesValue(), 10.0);
+        // The series stays while another subscriber owns it, and reports what remains
+        gauges.unregister(second);
+        Assert.assertNotNull(registry.lookup(id));
+        Assert.assertEquals(first.seriesValue(), 30.0);
+        gauges.unregister(second);
+        Assert.assertNotNull(registry.lookup(id));
+        gauges.unregister(first);
+        Assert.assertNull(registry.lookup(id));
+        LinkExpiryGauges.Owner third = gauges.register(id, () -> Double.NaN);
+        Assert.assertNotNull(registry.lookup(id));
+        Assert.assertTrue(Double.isNaN(third.seriesValue()));
+    }
+
+    @Test
     public void testSubscriptionAfterUnsubscription() {
         WebSubEventObserver observer = new WebSubEventObserver(true);
         observer.verify(T0, 60L);
@@ -248,5 +350,40 @@ public class WebSubObservabilityTest {
         Assert.assertEquals(WebSubEventObserver.errorType(null), "none");
         Assert.assertEquals(WebSubEventObserver.errorType(new IOException("down")), "IOException");
         Assert.assertEquals(WebSubEventObserver.errorType("not an error"), "_OTHER");
+    }
+
+    private static final class TestClock extends Clock {
+        private Instant now;
+
+        private TestClock(Instant now) {
+            this.now = now;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    private static final class RecordingScheduler implements WebSubEventObserver.ExpiryScheduler {
+        private final List<Runnable> tasks = new ArrayList<>();
+        private final List<Long> delays = new ArrayList<>();
+
+        @Override
+        public ScheduledFuture<?> schedule(Runnable task, long delayMillis) {
+            tasks.add(task);
+            delays.add(delayMillis);
+            return null;
+        }
     }
 }
