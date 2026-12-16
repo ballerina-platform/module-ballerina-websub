@@ -10,6 +10,9 @@ license = ["Apache-2.0"]
 distribution = "2201.14.2"
 include = ["metadata/**"]
 
+[build-options]
+observabilityIncluded = true
+
 [platform.java25]
 graalvmCompatible = true
 

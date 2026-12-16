@@ -31,6 +31,14 @@ const int ISOLATED_SUB_PORT = BASE_PORT + 12;
 const int SUB_WITH_RO_PARAMS_PORT = BASE_PORT + 13;
 const int SUB_INIT_RCS_DISCOVERY_PORT = BASE_PORT + 14;
 const int SUB_INIT_FAILURE_PORT = BASE_PORT + 15;
+const int OBS_SUB_PORT = BASE_PORT + 16;
+const int OBS_NO_HANDLER_SUB_PORT = BASE_PORT + 17;
+const int OBS_FAILED_SUB_PORT = BASE_PORT + 18;
+const int OBS_ERROR_SUB_PORT = BASE_PORT + 19;
+const int OBS_NO_TARGET_SUB_PORT = BASE_PORT + 20;
 
 // Ports related to hub services
 const int COMMON_HUB_SVC_PORT = 9500;
+const int OBS_HUB_PORT = COMMON_HUB_SVC_PORT + 1;
+// nothing listens on this port
+const int OBS_DOWN_HUB_PORT = COMMON_HUB_SVC_PORT + 2;

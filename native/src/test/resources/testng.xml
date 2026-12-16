@@ -26,6 +26,8 @@
         <classes>
             <class name="io.ballerina.stdlib.websub.NativeSubscriptionObserverTest"/>
             <class name="io.ballerina.stdlib.websub.observability.WebSubObservabilityTest"/>
+            <class name="io.ballerina.stdlib.websub.observability.WebSubEventMetricsTest"/>
+            <class name="io.ballerina.stdlib.websub.observability.WebSubTracingUtilTest"/>
         </classes>
     </test>
 </suite>
