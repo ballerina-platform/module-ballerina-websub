@@ -38,7 +38,8 @@ const string OBS_NO_HANDLER_TOPIC = "obs-no-handler";
 const string OBS_FAILED_TOPIC = "obs-failed";
 const string OBS_EVENT_ID = "obs-event-1";
 const string OBS_TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
-const string OBS_TRACEPARENT = "00-" + OBS_TRACE_ID + "-00f067aa0ba902b7-01";
+const string OBS_TRACEPARENT_SPAN_ID = "00f067aa0ba902b7";
+const string OBS_TRACEPARENT = "00-" + OBS_TRACE_ID + "-" + OBS_TRACEPARENT_SPAN_ID + "-01";
 const string OBS_LEASE_SECONDS = "3600";
 
 final string obsHubUrl = string `http://${OBS_HUB_ADDRESS}:${OBS_HUB_PORT}/obs/hub`;
@@ -286,7 +287,9 @@ function testObservedSubscriberLifecycle() returns error? {
     test:assertEquals(denied.statusCode, 200);
     test:assertEquals(obsLinksActive(OBS_TOPIC_TEMPLATE), obsLinksBeforeStart);
     test:assertEquals(check obsVerify("subscribe"), 200);
-    test:assertEquals(obsLinksActive(OBS_TOPIC_TEMPLATE), obsLinksBeforeStart + 1.0);
+    // The subscriber records the verification after it sends the response
+    test:assertTrue(obsWaitUntil(() => obsLinksActive(OBS_TOPIC_TEMPLATE) == obsLinksBeforeStart + 1.0),
+            "the verification after the denial does not bring the subscription up again");
 
     // The graceful stop unsubscribes, and the subscription ends once the hub verified the unsubscription
     check obsListener.gracefulStop();
@@ -336,7 +339,9 @@ function testObservedNotificationWithoutHandler() returns error? {
     test:assertEquals(obsEventCount(obsEventTags(OBS_NO_HANDLER_TOPIC, "received", "success", "none", "none")), 1);
     test:assertEquals(obsEventCount(obsEventTags(OBS_NO_HANDLER_TOPIC, "received", "skipped", "no_handler_matched",
             "none")), 1);
-    test:assertEquals(obsEventCount(obsEventTags(OBS_NO_HANDLER_TOPIC, "settled", "released", "none", "none")), 1);
+    // The settlement is recorded after the response is sent
+    test:assertTrue(obsWaitUntil(() => obsEventCount(obsEventTags(OBS_NO_HANDLER_TOPIC, "settled", "released", "none",
+            "none")) == 1), "the unhandled notification is not settled as released");
     map<string> byteTags = obsServerTags(OBS_HUB_PORT.toString(), OBS_NO_HANDLER_TOPIC);
     byteTags["direction"] = "inbound";
     test:assertEquals(<int>obsMetricValue("event_bytes_transferred_total", byteTags), payload.toBytes().length());
@@ -383,6 +388,18 @@ function testObservedMetricTags() {
     test:assertTrue(checked > 0, "no event_* series was recorded");
 }
 
+// The finished span with the given id, among the spans of the subscribers above
+function obsSpanById(string spanId) returns mockextension:Span? {
+    foreach int i in 0 ..< 100 {
+        foreach mockextension:Span span in mockextension:getFinishedSpans(string `ballerina_websub_svc_${i}`) {
+            if span.spanId == spanId {
+                return span;
+            }
+        }
+    }
+    return ();
+}
+
 // The handler spans: verification runs and notification deliveries of the subscribers above
 function obsHandlerSpans(string template) returns mockextension:Span[] {
     mockextension:Span[] spans = [];
@@ -419,6 +436,20 @@ function testObservedHandlerSpans() {
     // The handler span is a child of the span of the delivery request
     test:assertTrue(delivery.parentId != "" && delivery.parentId != "0", "the handler span has no parent");
     test:assertNotEquals(delivery.parentId, delivery.spanId);
+    // and not of the span in the hub's traceparent header
+    test:assertNotEquals(delivery.parentId, OBS_TRACEPARENT_SPAN_ID,
+            "the handler span is a child of the hub's span instead of the delivery request's span");
+    mockextension:Span? request = obsSpanById(delivery.parentId);
+    if request is () {
+        test:assertFail("the parent of the handler span is not a finished span");
+    }
+    test:assertEquals(request.traceId, delivery.traceId, "the handler span is not in the delivery request's trace");
+    // The parent is the HTTP server span of the POST that delivered the notification
+    test:assertEquals(request.tags["span.kind"], "server");
+    test:assertEquals(request.tags["protocol"], "http");
+    test:assertEquals(request.tags["http.method"], "POST");
+    test:assertEquals(request.tags["http.url"], "/obs-sub/");
+    test:assertEquals(request.tags["http.status_code"], "202");
 
     mockextension:Span[] verifications = spans.filter(
             span => span.tags["handler.name"] == "onSubscriptionVerification");
@@ -478,8 +509,11 @@ function testObservedNotificationErrors() returns error? {
     string template = OBS_ERROR_TOPIC;
     test:assertEquals(obsEventCount(obsEventTags(template, "received", "success", "none", "none")), 3);
     test:assertEquals(obsEventCount(obsEventTags(template, "received", "skipped", "signature_invalid", "none")), 1);
-    test:assertEquals(obsEventCount(obsEventTags(template, "settled", "released", "none", "none")), 1);
-    test:assertEquals(obsEventCount(obsEventTags(template, "settled", "accepted", "none", "onEventNotification")), 2);
+    // The settlements are recorded after the responses are sent
+    test:assertTrue(obsWaitUntil(() => obsEventCount(obsEventTags(template, "settled", "released", "none", "none")) == 1),
+            "the notification with the unsupported signature is not settled as released");
+    test:assertTrue(obsWaitUntil(() => obsEventCount(obsEventTags(template, "settled", "accepted", "none",
+            "onEventNotification")) == 2), "the handled notifications are not settled as accepted");
     map<string> byteTags = obsServerTags(OBS_HUB_PORT.toString(), template);
     byteTags["direction"] = "inbound";
     test:assertEquals(<int>obsMetricValue("event_bytes_transferred_total", byteTags),
