@@ -51,7 +51,7 @@ isolated service class HttpService {
         if self.isEventNotificationAvailable {
             string? configuredSecret = self.secretKey;
             string secretKey = configuredSecret is () ? "" : configuredSecret;
-            boolean|error result = processEventNotification(caller, request, response, self.adaptor, secretKey, self);
+            boolean|error result = processEventNotification(request, response, self.adaptor, secretKey, self);
             if result is error {
                 response.statusCode = http:STATUS_INTERNAL_SERVER_ERROR;
             } else {

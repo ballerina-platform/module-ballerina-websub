@@ -98,6 +98,7 @@ SubscriberService obsSubscriber = @SubscriberServiceConfig {
 service object {
     isolated remote function onSubscriptionVerification(SubscriptionVerification msg)
             returns SubscriptionVerificationSuccess {
+        log:printDebug("onSubscriptionVerification invoked ", verificationMessage = msg);
         return SUBSCRIPTION_VERIFICATION_SUCCESS;
     }
 
@@ -123,6 +124,7 @@ SubscriberService obsNoHandlerSubscriber = @SubscriberServiceConfig {
 service object {
     isolated remote function onSubscriptionVerification(SubscriptionVerification msg)
             returns SubscriptionVerificationSuccess {
+        log:printDebug("onSubscriptionVerification invoked ", verificationMessage = msg);
         return SUBSCRIPTION_VERIFICATION_SUCCESS;
     }
 };
@@ -134,6 +136,7 @@ SubscriberService obsFailedSubscriber = @SubscriberServiceConfig {
 }
 service object {
     isolated remote function onEventNotification(ContentDistributionMessage event) returns Acknowledgement {
+        log:printDebug("onEventNotification invoked ", contentDistributionMessage = event);
         return ACKNOWLEDGEMENT;
     }
 };
@@ -474,6 +477,7 @@ SubscriberService obsErrorSubscriber = @SubscriberServiceConfig {
 service object {
     isolated remote function onSubscriptionVerification(SubscriptionVerification msg)
             returns SubscriptionVerificationSuccess {
+        log:printDebug("onSubscriptionVerification invoked ", verificationMessage = msg);
         return SUBSCRIPTION_VERIFICATION_SUCCESS;
     }
 
@@ -529,6 +533,7 @@ SubscriberService obsNoTargetSubscriber = @SubscriberServiceConfig {
 }
 service object {
     isolated remote function onEventNotification(ContentDistributionMessage event) returns Acknowledgement {
+        log:printDebug("onEventNotification invoked ", contentDistributionMessage = event);
         return ACKNOWLEDGEMENT;
     }
 };

@@ -91,8 +91,7 @@ isolated function processHubError(http:Caller caller, http:Response response,
     }    
 }
 
-isolated function processEventNotification(http:Caller caller, http:Request request,
-                                           http:Response response, HttpToWebsubAdaptor adaptor,
+isolated function processEventNotification(http:Request request, http:Response response, HttpToWebsubAdaptor adaptor,
                                            string secretKey, HttpService? subscriber = ()) returns boolean|error {
     string|error payload = request.getTextPayload();
     if subscriber is HttpService {
