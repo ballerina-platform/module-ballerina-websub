@@ -192,6 +192,7 @@ public class Listener {
         }
 
         error? result = self.httpListener.gracefulStop();
+        self.stopSubscriptions();
         if (result is error) {
             return error Error("Error occurred while stopping the service", result);
         }
@@ -209,6 +210,10 @@ public class Listener {
         }
     }
 
+    isolated function stopSubscriptions() = @java:Method {
+        'class: "io.ballerina.stdlib.websub.NativeSubscriptionObserver"
+    } external;
+
     isolated function isVerificationCompleted(HttpService[] availableServices) returns boolean {
         return availableServices
                 .reduce(isolated function (boolean v1, HttpService s1) returns boolean => v1 && s1.isUnsubscriptionVerified(), true);
@@ -221,6 +226,7 @@ public class Listener {
     # 
     # + return - An `websub:Error`, if an error occurred during the listener stopping process or else `()`
     public isolated function immediateStop() returns Error? {
+        self.stopSubscriptions();
         error? result = self.httpListener.immediateStop();
         if (result is error) {
             return error Error("Error occurred while stopping the service", result);

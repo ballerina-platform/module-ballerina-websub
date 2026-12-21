@@ -49,6 +49,8 @@ public final class NativeWebSubListenerAdaptor {
         // add subscriber-config to native-data. this information is useful when initiating subscription/unsubscription
         httpService.addNativeData(SUBSCRIBER_CONFIG, subscriberConfig);
 
+        NativeSubscriptionObserver.attach(subscriberService, httpService);
+
         // add http-service into listener service-registry
         ServiceRegistry serviceRegistry = getServiceRegistry(websubListener);
         serviceRegistry.addHttpService(servicePath, httpService);
@@ -67,7 +69,9 @@ public final class NativeWebSubListenerAdaptor {
 
     public static BObject detachHttpService(BObject websubListener, BObject subscriberService) {
         ServiceRegistry serviceRegistry = (ServiceRegistry) websubListener.getNativeData(SERVICE_REGISTRY);
-        return serviceRegistry.detachHttpService(subscriberService);
+        BObject httpService = serviceRegistry.detachHttpService(subscriberService);
+        NativeSubscriptionObserver.closed(httpService);
+        return httpService;
     }
 
     public static BArray retrieveAttachedServices(BObject websubListener) {
